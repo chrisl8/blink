@@ -117,6 +117,11 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
     // We could also compare with the template ranges alone.
   }
 
+  func textViewDidChange(_ textView: TextView) {
+    guard model.editingSnippet?.name == "scratch" else { return }
+    _scheduleDraftSave()
+  }
+
   func textView(_ textView: TextView, shouldChangeTextIn range: NSRange, replacementText text: String) -> Bool {
     if self.acceptReplace || model.editingMode == .code {
       return true
@@ -185,6 +190,7 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
 
   var _keyCommands: [UIKeyCommand] = []
   private var textViewBottomConstraint: NSLayoutConstraint?
+  private var draftSaveWorkItem: DispatchWorkItem?
 
   init(textView: TextView, model: SearchModel) {
     self.textView = textView
@@ -213,6 +219,10 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
     fatalError("init(coder:) has not been implemented")
   }
 
+  deinit {
+    NotificationCenter.default.removeObserver(self)
+  }
+
   override func viewDidLoad() {
     super.viewDidLoad()
 
@@ -238,9 +248,19 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
        let content = try? snippet.content {
       textView.text = content
       self.title = snippet.fuzzyIndex
+    } else if model.editingSnippet?.name == "scratch",
+              let draft = model.loadScratchDraft(for: model.languageMode),
+              !draft.isEmpty {
+      // Recover an in-progress compose buffer left behind by a crash.
+      textView.text = draft
     } else {
       textView.text = ""
     }
+
+    NotificationCenter.default.addObserver(
+      self, selector: #selector(_flushDraftSave),
+      name: UIApplication.willResignActiveNotification, object: nil
+    )
 
     self.navigationItem.leftBarButtonItem = UIBarButtonItem(systemItem: .cancel)
     self.navigationItem.leftBarButtonItem?.target = self
@@ -318,9 +338,30 @@ class EditorViewController: UIViewController, TextViewDelegate, UINavigationItem
     _ = textView.becomeFirstResponder()
   }
 
+  override func viewWillDisappear(_ animated: Bool) {
+    super.viewWillDisappear(animated)
+    _flushDraftSave()
+  }
+
   override func viewDidDisappear(_ animated: Bool) {
     super.viewDidDisappear(animated)
     self.model.closeEditor()
+  }
+
+  private func _scheduleDraftSave() {
+    draftSaveWorkItem?.cancel()
+    let workItem = DispatchWorkItem { [weak self] in
+      self?._flushDraftSave()
+    }
+    draftSaveWorkItem = workItem
+    DispatchQueue.main.asyncAfter(deadline: .now() + 0.6, execute: workItem)
+  }
+
+  @objc private func _flushDraftSave() {
+    draftSaveWorkItem?.cancel()
+    draftSaveWorkItem = nil
+    guard model.editingSnippet?.name == "scratch" else { return }
+    model.saveScratchDraft(textView.text, for: model.languageMode)
   }
 
   override func canPerformAction(_ action: Selector, withSender sender: Any?) -> Bool {

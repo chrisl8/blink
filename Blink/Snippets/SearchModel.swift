@@ -337,6 +337,9 @@ class SearchModel: ObservableObject {
   }
 
   private func cleanupAfterSend() {
+    if editingSnippet?.name == "scratch" {
+      clearScratchDraft(for: languageMode)
+    }
     if isPinnedMode {
       self.input = ""
     } else {
@@ -351,6 +354,9 @@ class SearchModel: ObservableObject {
   }
 
   @objc func closeEditor() {
+    if editingSnippet?.name == "scratch" {
+      clearScratchDraft(for: languageMode)
+    }
     self.editingSnippet = nil
     self.newSnippetPresented = false
     let standalone = scratchStandalone
@@ -416,6 +422,32 @@ class SearchModel: ObservableObject {
 
   func refreshIndex() {
     self.snippetsLocations.refreshIndex(forceUpdate: true)
+  }
+
+  // MARK: Scratch draft persistence
+  // Crash-safety net for the scratch/prompt compose box: persists the in-progress
+  // buffer so a crash mid-typing doesn't lose it. Scoped per language mode so a
+  // prompt-mode draft never bleeds into shell mode or vice versa.
+
+  private func scratchDraftKey(for mode: LanguageMode) -> String {
+    "scratchDraft.\(mode.rawValue)"
+  }
+
+  func loadScratchDraft(for mode: LanguageMode) -> String? {
+    UserDefaults.standard.string(forKey: scratchDraftKey(for: mode))
+  }
+
+  func saveScratchDraft(_ text: String, for mode: LanguageMode) {
+    let key = scratchDraftKey(for: mode)
+    if text.isEmpty {
+      UserDefaults.standard.removeObject(forKey: key)
+    } else {
+      UserDefaults.standard.set(text, forKey: key)
+    }
+  }
+
+  func clearScratchDraft(for mode: LanguageMode) {
+    UserDefaults.standard.removeObject(forKey: scratchDraftKey(for: mode))
   }
 }
 
